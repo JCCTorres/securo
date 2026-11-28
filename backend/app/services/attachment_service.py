@@ -1,13 +1,14 @@
 import re
 import uuid
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.models.transaction import Transaction
 from app.models.transaction_attachment import TransactionAttachment
 from app.providers import get_storage_provider
+from app.services._query_filters import transaction_is_tracked
 
 
 def sanitize_filename(filename: str) -> str:
@@ -40,12 +41,14 @@ def _validate_file(filename: str, content_type: str, size: int) -> None:
 
 
 async def _verify_transaction_in_workspace(
-    session: AsyncSession, transaction_id: uuid.UUID, workspace_id: uuid.UUID
+    session: AsyncSession, transaction_id: uuid.UUID, workspace_id: uuid.UUID,
+    *, respect_tracking_cutoff: bool = False,
 ) -> Transaction:
     result = await session.execute(
         select(Transaction).where(
             Transaction.id == transaction_id,
             Transaction.workspace_id == workspace_id,
+            transaction_is_tracked() if respect_tracking_cutoff else true(),
         )
     )
     transaction = result.scalar_one_or_none()
@@ -104,7 +107,9 @@ async def upload_attachment(
 async def list_attachments(
     session: AsyncSession, workspace_id: uuid.UUID, transaction_id: uuid.UUID
 ) -> list[TransactionAttachment]:
-    await _verify_transaction_in_workspace(session, transaction_id, workspace_id)
+    await _verify_transaction_in_workspace(
+        session, transaction_id, workspace_id, respect_tracking_cutoff=True
+    )
     result = await session.execute(
         select(TransactionAttachment)
         .where(
@@ -129,6 +134,11 @@ async def download_attachment(
     if not attachment:
         raise LookupError("Attachment not found")
 
+    # Validate the stored parent, not merely the attachment's workspace tag.
+    # Upload/rename/delete remain ledger operations, unaffected by read policy.
+    await _verify_transaction_in_workspace(
+        session, attachment.transaction_id, workspace_id, respect_tracking_cutoff=True
+    )
     storage = get_storage_provider()
     data = await storage.download(attachment.storage_key)
     return attachment, data

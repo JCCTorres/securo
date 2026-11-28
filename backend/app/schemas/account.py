@@ -4,6 +4,7 @@ from decimal import Decimal
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict
+from app.schemas.business_income import IncomeAdjustment
 
 
 class AccountBase(BaseModel):
@@ -67,6 +68,7 @@ class AccountRead(AccountBase):
     minimum_payment: Optional[float] = None
     card_brand: Optional[str] = None
     card_level: Optional[str] = None
+    transaction_tracking_start_date: Optional[date] = None
     is_closed: bool = False
     closed_at: Optional[datetime] = None
 
@@ -92,6 +94,9 @@ class CreditCardBillRead(BaseModel):
 
 
 class AccountSummary(BaseModel):
+    has_untracked_cycle_rows: bool = False
+    income_adjustment: Optional[IncomeAdjustment] = None
+    personal_expenses: Optional[float] = None
     account_id: uuid.UUID
     current_balance: float
     monthly_income: float

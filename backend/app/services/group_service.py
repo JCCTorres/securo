@@ -384,6 +384,7 @@ async def list_transactions(
 
     from app.models.transaction import Transaction
     from app.models.transaction_split import TransactionSplit
+    from app.services._query_filters import transaction_is_tracked
 
     if not await get_group_visible(session, group_id, workspace_id, user_id):
         return None
@@ -396,7 +397,7 @@ async def list_transactions(
     )
     result = await session.execute(
         select(Transaction)
-        .where(Transaction.id.in_(tx_ids_subq))
+        .where(Transaction.id.in_(tx_ids_subq), transaction_is_tracked())
         .options(
             _sel(Transaction.category),
             _sel(Transaction.account),

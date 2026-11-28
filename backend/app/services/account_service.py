@@ -12,7 +12,8 @@ from app.models.bank_connection import BankConnection
 from app.models.credit_card_bill import CreditCardBill
 from app.models.transaction import Transaction
 from app.schemas.account import AccountCreate, AccountUpdate
-from app.services._query_filters import counts_as_pnl
+from app.services._query_filters import counts_as_pnl, counts_as_personal_pnl
+from app.services.business_income_service import get_business_adjustment
 from app.services.credit_card_service import apply_effective_date, compute_available_credit, get_cycle_dates
 from app.models.category import Category
 
@@ -151,6 +152,7 @@ def serialize_account(
         "name": acc.name,
         "display_name": acc.display_name,
         "masked_number": acc.masked_number,
+        "transaction_tracking_start_date": acc.transaction_tracking_start_date,
         "type": acc.type,
         "balance": acc.balance,
         "currency": acc.currency,
@@ -781,8 +783,39 @@ async def get_account_summary(
         )
     monthly_expenses = float(expenses_result.scalar())
 
+    # Bill IDs and cycle overrides can pull a purchase from outside the nominal
+    # date range. Report only whether this cycle is incomplete in the visible list.
+    has_untracked_cycle_rows = False
+    if account.type == "credit_card" and account.transaction_tracking_start_date is not None:
+        hidden = _scope(select(Transaction.id).where(
+            Transaction.workspace_id == workspace_id,
+            Transaction.account_id == account_id,
+            Transaction.date < account.transaction_tracking_start_date,
+        ))
+        has_untracked_cycle_rows = bool(await session.scalar(select(hidden.exists())))
+
+    # Keep bank/cycle cash totals above intact. The additive personal bridge
+    # is explicitly managerial, in account currency, and scoped to these rows.
+    from app.models.user import User
+    owner = await session.get(User, account.user_id)
+    personal = (await session.execute(_scope(select(
+        func.sum(case((Transaction.type == "credit", effective_amount), else_=0)),
+        func.sum(case((Transaction.type == "debit", effective_amount), else_=0)),
+    ).where(Transaction.account_id == account_id,
+            Transaction.source.not_in(["opening_balance", "settlement"]),
+            Transaction.status == "posted", counts_as_personal_pnl())))).one()
+    business = await get_business_adjustment(
+        session, workspace_id, account.user_id, None, None, account.currency,
+        account_ids=[account_id], exclude_closed=False,
+        transaction_ids=_scope(select(Transaction.id).where(Transaction.account_id == account_id)),
+        date_column=bucket_date, stored_currency=owner.primary_currency if owner else None,
+    )
+
     return {
         "account_id": account_id,
+        "income_adjustment": business.bridge(float(personal[0] or 0)),
+        "personal_expenses": float(personal[1] or 0),
+        "has_untracked_cycle_rows": has_untracked_cycle_rows,
         "current_balance": current_balance,
         "monthly_income": monthly_income,
         "monthly_expenses": monthly_expenses,

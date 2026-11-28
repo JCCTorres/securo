@@ -10,6 +10,7 @@ from app.models.payee import Payee, PayeeMapping
 from app.models.transaction import Transaction
 from app.models.category import Category
 from app.schemas.payee import PayeeCreate, PayeeUpdate
+from app.services._query_filters import transaction_is_tracked
 
 
 async def get_payees(
@@ -25,7 +26,11 @@ async def get_payees(
             Transaction.payee_id,
             func.count(Transaction.id).label("tx_count"),
         )
-        .where(Transaction.payee_id.isnot(None))
+        .where(
+            Transaction.workspace_id == workspace_id,
+            Transaction.payee_id.isnot(None),
+            transaction_is_tracked(),
+        )
         .group_by(Transaction.payee_id)
         .subquery()
     )
@@ -276,6 +281,7 @@ async def get_payee_summary(
     base = select(Transaction).where(
         Transaction.payee_id == payee_id,
         Transaction.workspace_id == workspace_id,
+        transaction_is_tracked(),
     )
     if start_date:
         base = base.where(Transaction.date >= start_date)
@@ -303,6 +309,7 @@ async def get_payee_summary(
         .where(
             Transaction.payee_id == payee_id,
             Transaction.workspace_id == workspace_id,
+            transaction_is_tracked(),
         )
     )
     row = totals.one()
@@ -313,6 +320,7 @@ async def get_payee_summary(
         .where(
             Transaction.payee_id == payee_id,
             Transaction.workspace_id == workspace_id,
+            transaction_is_tracked(),
             Transaction.category_id.isnot(None),
         )
         .group_by(Transaction.category_id)

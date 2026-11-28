@@ -10,7 +10,10 @@ from typing import Optional
 
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+from sqlalchemy.sql.expression import Exists
 
+from app.models.account import Account
 from app.models.category import Category
 from app.models.transaction import Transaction
 
@@ -79,6 +82,39 @@ def counts_as_pnl():
     )
 
 
+def excludes_business():
+    """Personal P/L only: do not use this for bank balances or cash flows."""
+    return or_(
+        Transaction.category_id.is_(None),
+        Transaction.category_id.not_in(select(Category.id).where(Category.is_business.is_(True))),
+    )
+
+
+def transaction_is_tracked() -> Exists:
+    """Inclusive raw-date read policy; never use this for bank-ledger totals.
+
+    Alias the policy account and correlate only Transaction so callers can
+    independently join Account without consuming the EXISTS source.
+    """
+    policy_account = aliased(Account)
+    return (
+        select(policy_account.id)
+        .where(
+            policy_account.id == Transaction.account_id,
+            or_(
+                policy_account.transaction_tracking_start_date.is_(None),
+                Transaction.date >= policy_account.transaction_tracking_start_date,
+            ),
+        )
+        .correlate(Transaction)
+        .exists()
+    )
+
+
+def counts_as_personal_pnl():
+    return and_(counts_as_pnl(), excludes_business(), transaction_is_tracked())
+
+
 def counts_as_user_pnl():
     """SQL filter for *user-level* P/L (dashboard, reports, budgets).
 
@@ -89,7 +125,7 @@ def counts_as_user_pnl():
     track real cash through the account, not user P/L.
     """
     return and_(
-        counts_as_pnl(),
+        counts_as_personal_pnl(),
         Transaction.source != "settlement",
     )
 
@@ -317,7 +353,7 @@ async def viewer_shared_pnl(
             Transaction.source != "opening_balance",
             date_col >= month_start,
             date_col < month_end,
-            counts_as_pnl(),
+            counts_as_personal_pnl(),
         )
         .group_by(Transaction.currency)
     )
@@ -394,7 +430,7 @@ async def viewer_shared_spending_by_category(
             Transaction.source != "opening_balance",
             date_col >= month_start,
             date_col < month_end,
-            counts_as_pnl(),
+            counts_as_personal_pnl(),
         )
         .group_by(Transaction.category_id, Transaction.currency)
     )
