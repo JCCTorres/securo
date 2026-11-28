@@ -560,6 +560,7 @@
     "availableCredit": "Crédit disponible",
     "utilization": "Utilisation",
     "cycleSpending": "Dépenses du cycle",
+    "partialCycleHistory": "La liste ne montre qu’une partie des opérations du cycle. Le total du relevé couvre tout le cycle ; les soldes journaliers et cumulés ne sont pas affichés.",
     "payments": "Paiements",
     "charges": "Prélèvements",
     "previousCycle": "Cycle précédent",

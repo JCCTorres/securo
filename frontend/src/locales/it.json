@@ -560,6 +560,7 @@
     "availableCredit": "Credito disponibile",
     "utilization": "Utilizzo",
     "cycleSpending": "Spese del ciclo",
+    "partialCycleHistory": "L’elenco mostra solo una parte dei movimenti del ciclo. Il totale dell’estratto conto comprende l’intero ciclo; i saldi giornalieri e progressivi non sono visualizzati.",
     "payments": "Pagamenti",
     "charges": "Addebiti",
     "previousCycle": "Ciclo precedente",

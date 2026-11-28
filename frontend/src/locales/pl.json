@@ -587,6 +587,7 @@
     "availableCredit": "Dostępny kredyt",
     "utilization": "Wykorzystanie",
     "cycleSpending": "Wydatki w cyklu",
+    "partialCycleHistory": "Lista pokazuje tylko część operacji z tego okresu rozliczeniowego. Suma na wyciągu obejmuje cały okres. Salda dzienne i narastające nie są wyświetlane.",
     "payments": "Płatności",
     "charges": "Obciążenia",
     "previousCycle": "Poprzedni cykl",

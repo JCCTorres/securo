@@ -10,7 +10,9 @@ from typing import Optional
 
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
+from app.models.account import Account
 from app.models.category import Category
 from app.models.transaction import Transaction
 
@@ -87,8 +89,29 @@ def excludes_business():
     )
 
 
+def transaction_is_tracked():
+    """Inclusive raw-date read policy; never use this for bank-ledger totals.
+
+    Alias the policy account and correlate only Transaction so callers can
+    independently join Account without consuming the EXISTS source.
+    """
+    policy_account = aliased(Account)
+    return (
+        select(policy_account.id)
+        .where(
+            policy_account.id == Transaction.account_id,
+            or_(
+                policy_account.transaction_tracking_start_date.is_(None),
+                Transaction.date >= policy_account.transaction_tracking_start_date,
+            ),
+        )
+        .correlate(Transaction)
+        .exists()
+    )
+
+
 def counts_as_personal_pnl():
-    return and_(counts_as_pnl(), excludes_business())
+    return and_(counts_as_pnl(), excludes_business(), transaction_is_tracked())
 
 
 def counts_as_user_pnl():

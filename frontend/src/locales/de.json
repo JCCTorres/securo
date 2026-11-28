@@ -560,6 +560,7 @@
     "availableCredit": "Verfügbarer Kredit",
     "utilization": "Auslastung",
     "cycleSpending": "Ausgaben im Abrechnungszeitraum",
+    "partialCycleHistory": "Die Liste zeigt nur einen Teil der Umsätze dieses Abrechnungszeitraums. Der Rechnungsbetrag umfasst den gesamten Zeitraum. Tages- und laufende Salden werden nicht angezeigt.",
     "payments": "Zahlungen",
     "charges": "Umsätze",
     "previousCycle": "Vorheriger Zeitraum",

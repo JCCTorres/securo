@@ -145,6 +145,7 @@ export interface Account {
   type: string
   balance: number
   current_balance: number
+  transaction_tracking_start_date?: string | null
   previous_balance: number | null
   balance_primary: number | null
   currency: string
@@ -197,6 +198,7 @@ export interface IncomeAdjustment {
 }
 
 export interface AccountSummary {
+  has_untracked_cycle_rows?: boolean
   // Managerial metrics only: existing monthly/cycle totals remain cash values.
   income_adjustment?: IncomeAdjustment | null
   personal_expenses?: number | null

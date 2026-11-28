@@ -21,7 +21,7 @@ from app.services import split_service
 from app.services.credit_card_service import apply_effective_date
 from app.services.rule_service import apply_rules_to_transaction
 from app.services.fx_rate_service import stamp_primary_amount, convert as fx_convert
-from app.services._query_filters import counts_as_personal_pnl, counts_as_user_pnl, reporting_date_col
+from app.services._query_filters import counts_as_personal_pnl, counts_as_user_pnl, reporting_date_col, transaction_is_tracked
 from app.services.business_income_service import get_business_adjustment
 
 
@@ -177,6 +177,9 @@ async def get_transactions(
             selectinload(Transaction.splits),
         )
     )
+    # Apply before selection, summaries, counts and pagination. Explicit IDs
+    # and opening-balance inclusion cannot bypass the account read policy.
+    base_query = base_query.where(transaction_is_tracked())
     if transaction_ids:
         base_query = base_query.where(Transaction.id.in_(transaction_ids))
     if use_group_scope:
@@ -887,12 +890,15 @@ async def get_transfer_candidates(
     transaction_id: uuid.UUID,
     limit: int = 10,
     window_days: int = 30,
+    *,
+    respect_tracking_cutoff: bool = False,
 ) -> list[Transaction]:
     """Return ranked transfer-pair candidates for the given anchor transaction.
 
     Filters: different account, opposing type, not already linked, within
     ``window_days`` of the anchor's date. Ranked by date proximity, then
     primary-currency amount closeness (so cross-currency pairs match well).
+    Read APIs opt into tracking; internal ledger matching stays unrestricted.
     """
     from datetime import timedelta
     from decimal import Decimal
@@ -918,6 +924,7 @@ async def get_transfer_candidates(
             Transaction.source != "opening_balance",
             Transaction.date >= from_date,
             Transaction.date <= to_date,
+            transaction_is_tracked() if respect_tracking_cutoff else True,
         )
         .options(
             selectinload(Transaction.category),
@@ -972,11 +979,14 @@ async def get_transfer_pair(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     transaction_id: uuid.UUID,
+    *,
+    respect_tracking_cutoff: bool = False,
 ) -> Optional[Transaction]:
     """Return the counterpart leg of a linked transfer, or None.
 
     Both legs share the same ``transfer_pair_id``, so the counterpart is the
     other row carrying that id — not a foreign key on the anchor itself.
+    Read APIs may hide the counterpart without changing the stored linkage.
     """
     anchor = await get_transaction(session, transaction_id, workspace_id)
     if not anchor or anchor.transfer_pair_id is None:
@@ -988,6 +998,7 @@ async def get_transfer_pair(
             Transaction.workspace_id == workspace_id,
             Transaction.transfer_pair_id == anchor.transfer_pair_id,
             Transaction.id != anchor.id,
+            transaction_is_tracked() if respect_tracking_cutoff else True,
         )
         .options(
             selectinload(Transaction.category),

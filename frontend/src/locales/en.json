@@ -560,6 +560,7 @@
     "availableCredit": "Available credit",
     "utilization": "Utilization",
     "cycleSpending": "Cycle spending",
+    "partialCycleHistory": "Only part of this cycle’s activity is shown. The bill total includes the full cycle; daily and running balances are not shown.",
     "payments": "Payments",
     "charges": "Charges",
     "previousCycle": "Previous cycle",

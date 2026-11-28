@@ -23,6 +23,7 @@ from app.models.category import Category
 from app.models.goal import Goal
 from app.models.payee import Payee
 from app.models.transaction import Transaction
+from app.services._query_filters import transaction_is_tracked
 
 
 EntityType = Literal[
@@ -110,6 +111,7 @@ async def search_all(
     tx_result = await session.execute(
         select(Transaction)
         .where(
+            transaction_is_tracked(),
             or_(
                 Transaction.workspace_id == workspace_id,
                 Transaction.id.in_(shared_tx_ids),

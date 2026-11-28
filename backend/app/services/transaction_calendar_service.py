@@ -18,6 +18,7 @@ from app.schemas.transaction_calendar import (
     TransactionCalendarItem,
     TransactionCalendarResponse,
 )
+from app.services._query_filters import transaction_is_tracked
 from app.services.dashboard_service import _balance_at, _daily_balance_deltas_by_date
 from app.services.fx_rate_service import convert as fx_convert
 from app.services.recurring_transaction_service import get_occurrences_in_range
@@ -77,6 +78,8 @@ async def get_transaction_calendar(
         account_ids=requested_account_ids,
     )
 
+    # Visibility only controls the activity rows. Balance deltas below deliberately
+    # use the independent full-ledger query, never this filtered loader.
     actual_rows = await _load_actual_transactions(
         session, workspace_id, grid_start, grid_end, requested_account_ids
     )
@@ -227,6 +230,7 @@ async def _load_actual_transactions(
         .outerjoin(Category, Transaction.category_id == Category.id)
         .where(
             Transaction.workspace_id == workspace_id,
+            transaction_is_tracked(),
             Account.is_closed == False,
             Transaction.date >= start,
             Transaction.date < end,
@@ -355,6 +359,13 @@ async def _project_recurring_items(
         is_transfer = bool(category and category.treat_as_transfer)
         is_ignored = bool(category and category.is_ignored)
         for occ_date in occurrences:
+            # The projection remains part of the full-ledger balance even when
+            # its presentation is hidden. Ignored occurrences still never move it.
+            if not is_ignored:
+                deltas[occ_date] = deltas.get(occ_date, 0.0) + signed_delta
+            tracking_start = account.transaction_tracking_start_date if account else None
+            if tracking_start is not None and occ_date < tracking_start:
+                continue
             item = TransactionCalendarItem(
                 kind="projected",
                 recurring_id=rec.id,
@@ -375,10 +386,4 @@ async def _project_recurring_items(
                 is_ignored=is_ignored,
             )
             items.append((item, signed_delta))
-            # The row is still listed, but an ignored occurrence never moves the
-            # projected balance: _daily_balance_deltas_by_date already leaves the
-            # posted version out, so counting the projection here would promise a
-            # balance that reverts the day the recurring actually posts.
-            if not is_ignored:
-                deltas[occ_date] = deltas.get(occ_date, 0.0) + signed_delta
     return items, deltas

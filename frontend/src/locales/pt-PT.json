@@ -560,6 +560,7 @@
     "availableCredit": "Limite disponível",
     "utilization": "Utilização",
     "cycleSpending": "Gastos do ciclo",
+    "partialCycleHistory": "A lista mostra apenas parte dos movimentos do ciclo. O total da fatura inclui o ciclo completo; os saldos diários e acumulados não são apresentados.",
     "payments": "Pagamentos",
     "charges": "Compras",
     "previousCycle": "Ciclo anterior",

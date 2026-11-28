@@ -21,7 +21,7 @@ from app.models.group import Group, GroupMember
 from app.models.transaction import Transaction
 from app.models.transaction_split import TransactionSplit
 from app.schemas.business_income import BusinessMonth, IncomeAdjustment
-from app.services._query_filters import reporting_date_col
+from app.services._query_filters import reporting_date_col, transaction_is_tracked
 
 CENT = Decimal("0.01")
 ZERO = Decimal("0")
@@ -111,7 +111,7 @@ async def get_business_adjustment(
     if include_shared and account_ids is None:
         scope = or_(scope, and_(Transaction.user_id != user_id,
                                Transaction.id.in_(shared_ids)))
-    conditions = [scope, Category.is_business.is_(True),
+    conditions = [scope, transaction_is_tracked(), Category.is_business.is_(True),
                   Transaction.is_ignored.is_(False), Transaction.status == "posted",
                   Transaction.transfer_pair_id.is_(None),
                   Transaction.source.not_in(["opening_balance", "settlement"])]

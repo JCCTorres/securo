@@ -7,8 +7,11 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.transaction import Transaction
+from app.services._query_filters import transaction_is_tracked
 from app.core.database import get_async_session
 from app.core.workspace_context import (
     WorkspaceContext,
@@ -376,11 +379,16 @@ async def get_transfer_candidates(
     session: AsyncSession = Depends(get_async_session),
 ):
     """Return ranked candidate transactions to link as a transfer counterpart."""
-    anchor = await transaction_service.get_transaction(session, transaction_id, ctx.workspace.id)
-    if not anchor:
+    visible_id = await session.scalar(select(Transaction.id).where(
+        Transaction.id == transaction_id,
+        Transaction.workspace_id == ctx.workspace.id,
+        transaction_is_tracked(),
+    ))
+    if visible_id is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
     candidates = await transaction_service.get_transfer_candidates(
-        session, ctx.workspace.id, transaction_id, limit=limit, window_days=window_days
+        session, ctx.workspace.id, transaction_id, limit=limit, window_days=window_days,
+        respect_tracking_cutoff=True,
     )
     primary_currency = ctx.user.primary_currency
     return [
@@ -396,11 +404,15 @@ async def get_transfer_pair(
     session: AsyncSession = Depends(get_async_session),
 ):
     """Return the counterpart leg of a transfer, or null when not linked."""
-    anchor = await transaction_service.get_transaction(session, transaction_id, ctx.workspace.id)
-    if not anchor:
+    visible_id = await session.scalar(select(Transaction.id).where(
+        Transaction.id == transaction_id,
+        Transaction.workspace_id == ctx.workspace.id,
+        transaction_is_tracked(),
+    ))
+    if visible_id is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
     pair = await transaction_service.get_transfer_pair(
-        session, ctx.workspace.id, transaction_id
+        session, ctx.workspace.id, transaction_id, respect_tracking_cutoff=True
     )
     if not pair:
         return None
@@ -415,6 +427,14 @@ async def get_transaction(
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
 ):
+    # Internal lookup remains unrestricted for writes and transfer matching.
+    visible_id = await session.scalar(select(Transaction.id).where(
+        Transaction.id == transaction_id,
+        Transaction.workspace_id == ctx.workspace.id,
+        transaction_is_tracked(),
+    ))
+    if visible_id is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
     transaction = await transaction_service.get_transaction(session, transaction_id, ctx.workspace.id)
     if not transaction:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")

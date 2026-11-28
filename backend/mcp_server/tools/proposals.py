@@ -45,6 +45,7 @@ from app.services import (
     rule_service,
     transaction_service,
 )
+from app.services._query_filters import transaction_is_tracked
 from mcp_server.auth import CallContext
 from mcp_server.registry import tool
 from mcp_server.tools._helpers import (
@@ -138,7 +139,8 @@ async def propose_categorize(
         (
             await session.execute(
                 select(Transaction).where(
-                    Transaction.id.in_(tx_ids), Transaction.workspace_id == ws_id
+                    Transaction.id.in_(tx_ids), Transaction.workspace_id == ws_id,
+                    transaction_is_tracked(),
                 )
             )
         )

@@ -5,6 +5,7 @@ from typing import Optional
 
 from sqlalchemy import select, func, case, or_
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.config import get_settings
 from app.models.account import Account
@@ -18,6 +19,7 @@ from app.services._query_filters import (
     owner_split_offset_by_category,
     owner_split_offset_pnl,
     reporting_date_col,
+    transaction_is_tracked,
     viewer_shared_pnl,
     viewer_shared_spending_by_category,
 )
@@ -46,12 +48,15 @@ async def _get_recurring_projections(
     month_end: date,
     account_ids: Optional[list[uuid.UUID]] = None,
     personal_only: bool = False,
+    *,
+    respect_tracking_cutoff: bool = False,
 ) -> list[dict]:
     """Compute virtual recurring transaction projections for a month.
     Pure read — no DB writes. Returns list of dicts with category_id, amount, type, currency.
 
     When ``account_ids`` is given (Collection filter), only recurring rules on
-    those accounts are projected. Empty list → no projections."""
+    those accounts are projected. Empty list → no projections. Tracking is
+    opt-in: bank balance and cash-flow forecasts retain their full ledger."""
     if account_ids is not None and len(account_ids) == 0:
         return []
     stmt = (
@@ -76,6 +81,8 @@ async def _get_recurring_projections(
     if personal_only:
         stmt = stmt.where(or_(RecurringTransaction.category_id.is_(None),
                               Category.is_business.is_not(True)))
+    if respect_tracking_cutoff:
+        stmt = stmt.options(selectinload(RecurringTransaction.account))
     result = await session.execute(stmt)
     recurring_list = list(result.scalars().all())
 
@@ -91,6 +98,10 @@ async def _get_recurring_projections(
             intended_day=rec.day_of_month or rec.start_date.day,
         )
         for occ_date in occurrences:
+            if (respect_tracking_cutoff and rec.account is not None
+                    and rec.account.transaction_tracking_start_date is not None
+                    and occ_date < rec.account.transaction_tracking_start_date):
+                continue
             projections.append({
                 "category_id": rec.category_id,
                 "amount": float(rec.amount),
@@ -213,7 +224,8 @@ async def get_summary(
 
     # Add virtual recurring projections
     projections = await _get_recurring_projections(
-        session, workspace_id, month_start, month_end, account_ids, personal_only=True
+        session, workspace_id, month_start, month_end, account_ids, personal_only=True,
+        respect_tracking_cutoff=True,
     )
     for proj in projections:
         if proj["type"] == "credit":
@@ -234,6 +246,7 @@ async def get_summary(
 
     # Pending categorization — exclude opening_balance and transfer pairs
     pending_cat_filters = [
+        transaction_is_tracked(),
         Transaction.workspace_id == workspace_id,
         Transaction.category_id.is_(None),
         Transaction.source != "opening_balance",
@@ -534,7 +547,8 @@ async def get_spending_by_category(
 
     # Add virtual recurring projections (debit only), converted to primary currency
     projections = await _get_recurring_projections(
-        session, workspace_id, month_start, month_end, account_ids, personal_only=True
+        session, workspace_id, month_start, month_end, account_ids, personal_only=True,
+        respect_tracking_cutoff=True,
     )
     # We need category info for recurring projections — fetch categories
     cat_cache: dict[str, dict] = {}
@@ -651,6 +665,7 @@ async def get_projected_transactions(
 
     result = await session.execute(
         select(RecurringTransaction)
+        .options(selectinload(RecurringTransaction.account))
         .outerjoin(Category, RecurringTransaction.category_id == Category.id)
         .where(
             RecurringTransaction.workspace_id == workspace_id,
@@ -700,6 +715,10 @@ async def get_projected_transactions(
             amt_primary = float(converted)
 
         for occ_date in occurrences:
+            if (rec.account is not None
+                    and rec.account.transaction_tracking_start_date is not None
+                    and occ_date < rec.account.transaction_tracking_start_date):
+                continue
             projections.append(ProjectedTransaction(
                 recurring_id=str(rec.id),
                 description=rec.description,

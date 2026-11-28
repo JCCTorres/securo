@@ -560,6 +560,7 @@
     "availableCredit": "Crédito disponible",
     "utilization": "Utilización",
     "cycleSpending": "Gasto del ciclo",
+    "partialCycleHistory": "La lista solo muestra parte de los movimientos del ciclo. El total del estado de cuenta incluye todo el ciclo; no se muestran los saldos diarios ni acumulados.",
     "payments": "Pagos",
     "charges": "Cargos",
     "previousCycle": "Ciclo anterior",

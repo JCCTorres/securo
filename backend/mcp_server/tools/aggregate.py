@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.transaction import Transaction
 from app.models.category import Category
+from app.services._query_filters import transaction_is_tracked
 from mcp_server.auth import CallContext
 from mcp_server.registry import tool
 from mcp_server.tools._helpers import num, parse_date, parse_uuid_list, resolve_workspace_id
@@ -95,7 +96,7 @@ async def aggregate(
 
     q = (
         select(bucket_id.label("bucket"), value_expr.label("value"), func.count(Transaction.id).label("count"))
-        .where(Transaction.workspace_id == ws_id)
+        .where(Transaction.workspace_id == ws_id, transaction_is_tracked())
     )
 
     fd = parse_date(from_date)

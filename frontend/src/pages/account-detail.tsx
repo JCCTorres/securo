@@ -262,7 +262,7 @@ function utilizationColor(pct: number): string {
   return 'bg-emerald-500'
 }
 
-type TxWithBalance = Transaction & { runningBalance: number }
+type TxWithBalance = Transaction & { runningBalance: number | null }
 
 export default function AccountDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -620,6 +620,16 @@ export default function AccountDetailPage() {
   const isForeignCurrency = account ? account.currency !== userCurrency : false
   const usePrimary = !isForeignCurrency || showPrimary
   const displayCurrency = (isForeignCurrency && !showPrimary) ? (account?.currency || userCurrency) : userCurrency
+  // The account detail response carries a provider balance for connected cards.
+  // Manual cards need the summary's ledger calculation, not the detail default.
+  const cardBalance = summary?.current_balance ?? (account?.connection_id ? account.current_balance : null)
+
+  // A bill can include older purchases outside its nominal date window. Never
+  // infer a complete ledger from the visible list (even if it fits on one page).
+  const partialCycle = isCreditCard && (summary?.has_untracked_cycle_rows === true ||
+    (account?.transaction_tracking_start_date != null && (
+      summary?.has_untracked_cycle_rows !== false || !txData || txData.total !== txData.items.length
+    )))
 
   // Chart data:
   // - Non-CC: daily running balance from /balance-history
@@ -627,7 +637,7 @@ export default function AccountDetailPage() {
   //   (answers "how much have I spent this cycle", ignores bill payments/transfers)
   const chartData = useMemo(() => {
     if (isCreditCard) {
-      if (!txData?.items) return []
+      if (partialCycle || !txData?.items) return []
       const byDay = new Map<string, number>()
       for (const tx of txData.items) {
         if (tx.type !== 'debit') continue
@@ -676,7 +686,7 @@ export default function AccountDetailPage() {
       date: p.date,
       balance: usePrimary ? (p.balance_primary ?? p.balance) : p.balance,
     }))
-  }, [isCreditCard, txData, filterFrom, filterTo, balanceHistory, locale, dateLocale, usePrimary, activeBill])
+  }, [isCreditCard, txData, filterFrom, filterTo, balanceHistory, locale, dateLocale, usePrimary, activeBill, partialCycle])
 
   // Running balance computation for transaction table
   const txWithRunningBalance = useMemo((): TxWithBalance[] => {
@@ -691,6 +701,7 @@ export default function AccountDetailPage() {
       const ascending = [...txData.items].sort(
         (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
       )
+      if (partialCycle) return ascending.reverse().map(tx => ({ ...tx, runningBalance: null }))
       let running = 0
       const withBalance = ascending.map((tx) => {
         if (tx.source !== 'opening_balance' && !tx.transfer_pair_id) {
@@ -721,7 +732,7 @@ export default function AccountDetailPage() {
       running -= tx.type === 'credit' ? amt : -amt
       return { ...tx, runningBalance: balanceAtPoint }
     })
-  }, [txData, summary, isCreditCard, balanceHistory, usePrimary])
+  }, [txData, summary, isCreditCard, balanceHistory, usePrimary, partialCycle])
 
   const resolvedDefaultRange = account?.type === 'credit_card'
     ? defaultCycleForCreditCard(account.statement_close_day, account.payment_due_day, new Date())
@@ -1012,12 +1023,11 @@ export default function AccountDetailPage() {
 
       {/* Compact stat bar */}
       {isCreditCard ? (() => {
-        // Total da fatura. When a real bill is active, sum debits from the
-        // bill_id-filtered tx list (matches the bank app — bills' total_amount
-        // can lag any charges added since the last sync). Otherwise use the
-        // summary endpoint's monthly_expenses now nets refund credits against
-        // debits for CC accounts (matches the bank's bill total).
-        const billTotal = (showPrimary ? summary?.monthly_expenses_primary : undefined) ?? summary?.monthly_expenses ?? 0
+        // This is the full-cycle summary, never the sum of the visible activity.
+        const primaryBill = showPrimary ? summary?.monthly_expenses_primary : null
+        const billTotal = primaryBill ?? summary?.monthly_expenses ?? (partialCycle ? activeBill?.total_amount : 0)
+        const billCurrency = !partialCycle ? displayCurrency : primaryBill != null ? userCurrency
+          : summary?.monthly_expenses != null ? account.currency : activeBill?.currency ?? account.currency
         // "Default cycle" = the bill the user is here to pay (next due). The
         // AGORA tag on Limite disponível only shows when viewing a different cycle.
         const isDefaultCycle =
@@ -1065,7 +1075,7 @@ export default function AccountDetailPage() {
           ? Number(prevLabelBill.total_amount)
           : previousCycleSummary?.monthly_expenses ?? 0
         const showComparison = (prevLabelBill || previousCycle) && prevTotal > 0
-        const deltaPct = showComparison ? ((billTotal - prevTotal) / prevTotal) * 100 : null
+        const deltaPct = showComparison && billTotal != null ? ((billTotal - prevTotal) / prevTotal) * 100 : null
         const prevCycleLabel = prevLabelBill
           ? format(parseISO(prevLabelBill.due_date + 'T00:00:00'), 'MMM yyyy', {
               locale: resolveDateFnsLocale(i18n.resolvedLanguage ?? i18n.language),
@@ -1080,7 +1090,7 @@ export default function AccountDetailPage() {
                 {t('accounts.cycleBillTotal')}
               </p>
               <p className="text-base sm:text-2xl font-bold tabular-nums text-foreground">
-                {mask(formatCurrency(billTotal, displayCurrency, locale))}
+                {billTotal != null ? mask(formatCurrency(billTotal, billCurrency, locale)) : '—'}
               </p>
               {deltaPct != null && prevCycleLabel && (
                 <p className={`text-[10px] sm:text-xs font-medium mt-0.5 tabular-nums ${deltaPct > 0 ? 'text-rose-500' : 'text-emerald-600'}`}>
@@ -1246,8 +1256,16 @@ export default function AccountDetailPage() {
         )
       })()}
 
-      {/* Balance / Cycle spending chart */}
-      {(() => {
+      {/* Only full-ledger facts can stand in for an incomplete cycle. */}
+      {partialCycle ? (
+        <div className="bg-card rounded-xl border border-border shadow-sm p-5 mb-6">
+          <p className="text-sm text-muted-foreground">{t('accounts.currentBalance')}</p>
+          <p className="text-xl font-bold tabular-nums">{showPrimary && summary?.current_balance_primary != null
+            ? mask(formatCurrency(summary.current_balance_primary, userCurrency, locale))
+            : cardBalance != null ? mask(formatCurrency(cardBalance, account.currency, locale)) : '—'}</p>
+          <p className="mt-2 text-sm text-muted-foreground">{t('accounts.partialCycleHistory')}</p>
+        </div>
+      ) : (() => {
         const cycleEmpty = isCreditCard && chartData.length > 0 && chartData[chartData.length - 1].balance === 0
         return (
       <div className="bg-card rounded-xl border border-border shadow-sm mb-6">
@@ -1355,7 +1373,7 @@ export default function AccountDetailPage() {
                     <th className="px-3 sm:px-4 py-3 text-left font-medium">{t('transactions.description')}</th>
                     <th className="px-4 py-3 text-left font-medium hidden md:table-cell">{t('transactions.category')}</th>
                     <th className="px-3 sm:px-4 py-3 text-right font-medium">{t('transactions.amount')}</th>
-                    <th className="px-4 py-3 text-right font-medium hidden sm:table-cell">{t('accounts.runningBalance')}</th>
+                    {!partialCycle && <th className="px-4 py-3 text-right font-medium hidden sm:table-cell">{t('accounts.runningBalance')}</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -1451,9 +1469,9 @@ export default function AccountDetailPage() {
                             </span>
                           )}
                         </td>
-                        <td className={`px-4 py-3 text-right tabular-nums text-sm hidden sm:table-cell ${(account.type === 'credit_card' ? tx.runningBalance > 0 : tx.runningBalance < 0) ? 'text-rose-500' : 'text-muted-foreground'}`}>
+                        {tx.runningBalance != null && <td className={`px-4 py-3 text-right tabular-nums text-sm hidden sm:table-cell ${(account.type === 'credit_card' ? tx.runningBalance > 0 : tx.runningBalance < 0) ? 'text-rose-500' : 'text-muted-foreground'}`}>
                           {mask(formatCurrency(tx.runningBalance, displayCurrency, locale))}
-                        </td>
+                        </td>}
                       </tr>
                     )
                   })}

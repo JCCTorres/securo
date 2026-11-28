@@ -152,6 +152,7 @@ def serialize_account(
         "name": acc.name,
         "display_name": acc.display_name,
         "masked_number": acc.masked_number,
+        "transaction_tracking_start_date": acc.transaction_tracking_start_date,
         "type": acc.type,
         "balance": acc.balance,
         "currency": acc.currency,
@@ -782,6 +783,17 @@ async def get_account_summary(
         )
     monthly_expenses = float(expenses_result.scalar())
 
+    # Bill IDs and cycle overrides can pull a purchase from outside the nominal
+    # date range. Report only whether this cycle is incomplete in the visible list.
+    has_untracked_cycle_rows = False
+    if account.type == "credit_card" and account.transaction_tracking_start_date is not None:
+        hidden = _scope(select(Transaction.id).where(
+            Transaction.workspace_id == workspace_id,
+            Transaction.account_id == account_id,
+            Transaction.date < account.transaction_tracking_start_date,
+        ))
+        has_untracked_cycle_rows = bool(await session.scalar(select(hidden.exists())))
+
     # Keep bank/cycle cash totals above intact. The additive personal bridge
     # is explicitly managerial, in account currency, and scoped to these rows.
     from app.models.user import User
@@ -803,6 +815,7 @@ async def get_account_summary(
         "account_id": account_id,
         "income_adjustment": business.bridge(float(personal[0] or 0)),
         "personal_expenses": float(personal[1] or 0),
+        "has_untracked_cycle_rows": has_untracked_cycle_rows,
         "current_balance": current_balance,
         "monthly_income": monthly_income,
         "monthly_expenses": monthly_expenses,

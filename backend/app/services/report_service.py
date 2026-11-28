@@ -17,6 +17,7 @@ from app.models.user import User
 from app.services._query_filters import (
     counts_as_pnl,
     reporting_date_col,
+    transaction_is_tracked,
 )
 from app.services.admin_service import get_credit_card_accounting_mode
 from app.services.account_service import get_account_name
@@ -410,7 +411,8 @@ async def get_income_expenses_report(
         income, expenses = data_map.get(label, (0.0, 0.0))
         data_map[label] = (income + float(amount), expenses) if tx.type == "credit" else (
             income, expenses + float(amount))
-    # Investment contributions retain their existing raw account contract.
+    # Contribution amounts retain their raw-account contract, but presentation
+    # follows the account tracking policy just like the personal report.
     amount_expr = func.coalesce(Transaction.amount_primary, Transaction.amount)
 
     # Add recurring projections for each month in the range (consistent with dashboard)
@@ -423,7 +425,8 @@ async def get_income_expenses_report(
         # A day-window range can start mid-month: only project occurrences that
         # fall inside the requested window.
         projections = await _get_recurring_projections(
-            session, workspace_id, max(m_start, start), m_end, account_ids, personal_only=True
+            session, workspace_id, max(m_start, start), m_end, account_ids, personal_only=True,
+            respect_tracking_cutoff=True,
         )
         for proj in projections:
             # Convert to primary currency
@@ -587,6 +590,7 @@ async def get_income_expenses_report(
             Category.treat_as_transfer.is_(True),
             Category.is_ignored.is_(False),
             Category.is_business.is_(False),
+            transaction_is_tracked(),
             *acct_filter,
         )
         .group_by(Category.id, Category.name, Category.color)
@@ -607,7 +611,7 @@ async def get_income_expenses_report(
     while cursor2 <= today:
         m_start, m_end = _month_range(cursor2)
         projections = await _get_recurring_projections(session, workspace_id, m_start, m_end, account_ids,
-                                                      personal_only=True)
+                                                      personal_only=True, respect_tracking_cutoff=True)
         period_label = _format_date_label(cursor2, interval)
         for proj in projections:
             cat_id_str = str(proj["category_id"]) if proj["category_id"] else "uncategorized"

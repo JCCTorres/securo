@@ -566,7 +566,10 @@ def test_migration_upgrade_downgrade_and_existing_default():
     from alembic.script import ScriptDirectory
     from sqlalchemy import create_engine, text
     versions = Path(__file__).resolve().parents[1] / "alembic"
-    assert ScriptDirectory(str(versions)).get_current_head() == "066"
+    # This migration remains in the ancestry after later additive revisions.
+    scripts = ScriptDirectory(str(versions))
+    assert scripts.get_revision("066").down_revision == "065"
+    assert "066" in {revision.revision for revision in scripts.walk_revisions()}
     spec = importlib.util.spec_from_file_location("business_migration", versions / "versions/066_category_business.py")
     assert spec is not None and spec.loader is not None
     migration = importlib.util.module_from_spec(spec)
