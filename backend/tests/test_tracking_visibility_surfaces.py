@@ -178,6 +178,8 @@ async def test_categorize_explicit_ids_exclude_hidden_rows(
     assert {row["id"] for row in result["affected"]} == {str(tx.id) for tx in f.visible}
     assert set(result["missing_ids"]) == {str(tx.id) for tx in f.hidden}
     if apply:
+        update.assert_awaited_once()
+        assert update.await_args is not None
         assert set(update.await_args.args[2]) == {tx.id for tx in f.visible}
     else:
         update.assert_not_awaited()
@@ -317,10 +319,12 @@ async def test_owner_and_invited_group_cards_and_search_use_source_account_polic
     before = await _ledger_snapshot(session)
     for user_id, workspace_id in [(f.user.id, f.workspace.id), (viewer.id, viewer_workspace.id)]:
         cards = await group_service.list_transactions(session, group.id, workspace_id, user_id, limit=2)
+        assert cards is not None
         assert [tx.id for tx in cards] == [f.visible[1].id, f.visible[0].id]
         hits = await search_service.search_all(session, workspace_id, user_id, "signal", 20)
         assert {h["id"] for h in hits if h["type"] == "transaction"} == {str(t.id) for t in f.visible}
         debt = await balance_service.compute_balances(session, group.id, workspace_id, user_id)
+        assert debt is not None
         if user_id == f.user.id:
             assert debt["lines"] == [{
                 "member_id": member.id, "currency": "BRL",

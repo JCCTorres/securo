@@ -111,8 +111,10 @@ async def test_two_provider_syncs_preserve_account_policy_and_deduplicate_backfi
                     external_id="sister-fixture", name="Sister", type="checking", currency=currency)
     session.add(sister)
     await session.commit()
-    account_data = [AccountData(a.external_id, a.name, "checking", Decimal(80), currency)
-                    for a in (test_account, sister)]
+    account_data = []
+    for account in (test_account, sister):
+        assert account.external_id is not None
+        account_data.append(AccountData(account.external_id, account.name, "checking", Decimal(80), currency))
     tracked_id, sister_id = test_account.id, sister.id
     before = date(2031, 4, 9)
     by_account = {a.external_id: [TransactionData(f"old-{i}", "Backfill", Decimal(60), before, "debit", currency),

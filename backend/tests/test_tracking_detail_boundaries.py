@@ -63,7 +63,8 @@ async def test_hidden_and_foreign_anchors_are_404(
         response = await client.get(f"/api/transactions/{txid}/{route}", headers=auth_headers)
         assert response.status_code == 404
     assert await snapshot(session) == before
-    assert (await transaction_service.get_transaction(session, hidden.id, test_account.workspace_id)).id == hidden.id
+    stored = await transaction_service.get_transaction(session, hidden.id, test_account.workspace_id)
+    assert stored is not None and stored.id == hidden.id
 
 
 async def test_candidates_filter_before_limit_and_follow_candidate_account(
@@ -105,6 +106,7 @@ async def test_pair_read_is_nullable_without_unlinking_ledger(
     else:
         assert response.json()["id"] == str(counterpart.id)
     internal = await transaction_service.get_transfer_pair(session, test_account.workspace_id, anchor.id)
+    assert internal is not None
     assert internal.id == counterpart.id and internal.transfer_pair_id == pair_id
     assert await snapshot(session) == before
     # NULL restores read access, not data: links and metadata remain byte-for-byte.

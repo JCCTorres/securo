@@ -3,7 +3,9 @@ import importlib.util
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from typing import TypedDict
 from unittest.mock import patch
+from uuid import UUID
 
 import pytest
 from sqlalchemy import func, select
@@ -21,6 +23,13 @@ from tests.test_business_income_adjustment import postgres_dates_on_sqlite as sq
 CUTOFF = date(2025, 4, 1)
 BEFORE = date(2025, 3, 31)
 AFTER = date(2025, 4, 2)
+
+
+class _ListFilters(TypedDict, total=False):
+    search: str
+    uncategorized: bool
+    include_opening_balance: bool
+    transaction_ids: list[UUID]
 
 
 async def seed(session, user, account, **overrides):
@@ -97,11 +106,13 @@ async def test_list_count_pagination_search_selection_and_backdated_import(
             session, test_workspace.id, test_user.id, page=page, limit=1, include_summary=True)
         assert total == 2 and len(rows) == 1
         assert rows[0].id in {tx.id for tx in visible}
+        assert summary is not None
         assert summary["income"] == 20
-    for filters in ({"search": "Synthetic"}, {"uncategorized": True},
-                    {"include_opening_balance": True},
-                    {"transaction_ids": [hidden.id, opening.id, visible[0].id],
-                     "include_opening_balance": True}):
+    cases: list[_ListFilters] = [
+        {"search": "Synthetic"}, {"uncategorized": True}, {"include_opening_balance": True},
+        {"transaction_ids": [hidden.id, opening.id, visible[0].id], "include_opening_balance": True},
+    ]
+    for filters in cases:
         rows, total, _ = await transaction_service.get_transactions(
             session, test_workspace.id, test_user.id, **filters)
         assert hidden.id not in {tx.id for tx in rows}
@@ -186,6 +197,7 @@ async def test_dashboard_business_pending_queue_and_bank_history_preservation(
     _, _, summary = await transaction_service.get_transactions(
         session, test_workspace.id, test_user.id, user_pnl_only=True,
         txn_type="credit", include_summary=True, from_date=CUTOFF, to_date=AFTER)
+    assert summary is not None
     assert summary["income_adjustment"].gross_income == 100
     assert summary["income_adjustment"].business_deduction == 20
     direct = await get_business_adjustment(session, test_workspace.id, test_user.id,
@@ -242,8 +254,10 @@ async def test_owner_and_invited_split_parents_follow_their_account_policy(
         from_date=CUTOFF, to_date=AFTER)
     assert total == 1 and len(rows) == 1
     expected = 40 if invited else 60
+    assert summary is not None
     assert summary["income_adjustment"].gross_income == expected
     actual = await dashboard_service.get_summary(session, test_workspace.id, test_user.id, month=CUTOFF)
+    assert actual.income_adjustment is not None
     assert actual.income_adjustment.gross_income == expected
 
 
@@ -267,6 +281,7 @@ async def test_recurring_occurrences_opt_in_and_display_without_ledger_change(
     march = await dashboard_service.get_projected_transactions(session, test_workspace.id, test_user.id, BEFORE)
     assert len(march) == 1 and march[0].description == "Synthetic accountless"
     summary = await dashboard_service.get_summary(session, test_workspace.id, test_user.id, month=BEFORE)
+    assert summary.income_adjustment is not None
     assert summary.income_adjustment.projected_income == 10
     assert summary.income_adjustment.gross_income == 10
     assert await dashboard_service._get_recurring_projections(*args) == ledger
@@ -291,6 +306,7 @@ async def test_report_investment_contributions_and_income_components(
                 type=typ, category_id=category, amount=Decimal(amount), amount_primary=Decimal(amount))
     await set_cutoff(session, test_account)
     report = await report_service.get_income_expenses_report(session, test_workspace.id, test_user.id, months=1)
+    assert report.meta.income_adjustment is not None
     assert report.meta.income_adjustment.gross_income == 100
     assert report.meta.income_adjustment.business_deduction == 20
     assert report.meta.income_adjustment.net_income == 80
@@ -344,6 +360,7 @@ async def test_manual_balances_assets_networth_cashflow_and_bill_totals_stay_ful
             session, test_account.id, test_workspace.id, BEFORE, AFTER, bill_id=bill.id)
         cycle_summary = await account_service.get_account_summary(
             session, test_account.id, test_workspace.id, BEFORE, AFTER)
+        assert bill_summary is not None and cycle_summary is not None
         ledger_fields = ("current_balance", "monthly_income", "monthly_expenses")
         return (networth, cashflow, history,
                 {key: bill_summary[key] for key in ledger_fields},

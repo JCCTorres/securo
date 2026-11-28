@@ -1,7 +1,7 @@
 import re
 import uuid
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -48,7 +48,7 @@ async def _verify_transaction_in_workspace(
         select(Transaction).where(
             Transaction.id == transaction_id,
             Transaction.workspace_id == workspace_id,
-            transaction_is_tracked() if respect_tracking_cutoff else True,
+            transaction_is_tracked() if respect_tracking_cutoff else true(),
         )
     )
     transaction = result.scalar_one_or_none()

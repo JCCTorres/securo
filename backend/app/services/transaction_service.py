@@ -4,7 +4,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Optional, cast
 
-from sqlalchemy import CursorResult, select, func, or_, not_, update
+from sqlalchemy import CursorResult, select, func, or_, not_, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -924,7 +924,7 @@ async def get_transfer_candidates(
             Transaction.source != "opening_balance",
             Transaction.date >= from_date,
             Transaction.date <= to_date,
-            transaction_is_tracked() if respect_tracking_cutoff else True,
+            transaction_is_tracked() if respect_tracking_cutoff else true(),
         )
         .options(
             selectinload(Transaction.category),
@@ -998,7 +998,7 @@ async def get_transfer_pair(
             Transaction.workspace_id == workspace_id,
             Transaction.transfer_pair_id == anchor.transfer_pair_id,
             Transaction.id != anchor.id,
-            transaction_is_tracked() if respect_tracking_cutoff else True,
+            transaction_is_tracked() if respect_tracking_cutoff else true(),
         )
         .options(
             selectinload(Transaction.category),

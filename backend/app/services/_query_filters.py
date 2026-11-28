@@ -11,6 +11,7 @@ from typing import Optional
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
+from sqlalchemy.sql.expression import Exists
 
 from app.models.account import Account
 from app.models.category import Category
@@ -89,7 +90,7 @@ def excludes_business():
     )
 
 
-def transaction_is_tracked():
+def transaction_is_tracked() -> Exists:
     """Inclusive raw-date read policy; never use this for bank-ledger totals.
 
     Alias the policy account and correlate only Transaction so callers can
