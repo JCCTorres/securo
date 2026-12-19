@@ -21,7 +21,7 @@ vi.mock('recharts', () => ({ ResponsiveContainer: ({ children }: { children: Rea
   AreaChart: ({ data }: { data: { balance: number }[] }) => <output>cycle:{data.at(-1)?.balance}</output>,
   Area: () => null, XAxis: () => null, YAxis: () => null, Tooltip: () => null }))
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({}), useQueries: () => [],
-  useMutation: () => ({}), useQuery: ({ queryKey: [resource, id, part] }: { queryKey: unknown[] }) => {
+  useMutation: () => ({}), useQuery: ({ queryKey: [resource, id, part], enabled }: { queryKey: unknown[]; enabled?: boolean }) => {
     if (resource === 'accounts' && id === 'fixture-card') {
       if (!part) return { data: { id, name: 'Fixture card', currency: 'USD', type: 'credit_card',
         available_credit: 400, connection_id: null, current_balance: 0, transaction_tracking_start_date: data.cutoff } }
@@ -31,8 +31,12 @@ vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({}), useQueries
     if (resource === 'transactions') {
       const rows = [{ id: 'before', description: 'Earlier purchase', date: '2031-04-09', amount: 60 },
         { id: 'on-boundary', description: 'Visible purchase', date: '2031-04-10', amount: 40 }]
-      const items = rows.filter(row => !data.cutoff || row.date >= data.cutoff)
-        .map(row => ({ ...row, type: 'debit', currency: 'USD' }))
+      const all = rows.map(row => ({ ...row, type: 'debit', currency: 'USD' }))
+      // Full-account ledger used to anchor the owed balance (not cycle-filtered).
+      if ((id as { anchor_since?: string } | undefined)?.anchor_since) {
+        return { data: enabled === false ? undefined : { items: [...all].reverse(), complete: true } }
+      }
+      const items = all.filter(row => !data.cutoff || row.date >= data.cutoff)
       return { data: { items, total: data.total } }
     }
     return { data: [] }
@@ -58,8 +62,10 @@ describe('credit-card cycle detail', () => {
     data.cutoff = cutoff
     const html = render()
     expect(html).toContain('cycle:100')
-    expect(html).toContain('accounts.runningBalance</th>')
-    expect(html).toMatch(/\$100\.00<\/td>/)
+    // Owed balance after each row, anchored on the $120 card balance.
+    expect(html).toContain('accounts.owedBalance</th>')
+    expect(html).toMatch(/\$120\.00<\/td>/)
+    if (!cutoff) expect(html).toMatch(/\$80\.00<\/td>/)
     expect(html).toContain('Earlier purchase')
   })
   it.each([

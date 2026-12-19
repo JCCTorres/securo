@@ -5,7 +5,8 @@ import { useTranslation } from 'react-i18next'
 import { useDisplayLocale, useDateLocale } from '@/hooks/use-display-locale'
 import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query'
 import { format, addDays, addMonths, parseISO } from 'date-fns'
-import { accounts, transactions, categories as categoriesApi, categoryGroups as categoryGroupsApi } from '@/lib/api'
+import { accounts, transactions, categories as categoriesApi, categoryGroups as categoryGroupsApi, groups as groupsApi } from '@/lib/api'
+import { anchoredCardBalances, newestFirst, spendBreakdown, withAnchoredBalances } from '@/lib/account-insights'
 import { localDateString } from '@/lib/date-utils'
 import { invalidateFinancialQueries } from '@/lib/invalidate-queries'
 import { toast } from 'sonner'
@@ -624,6 +625,51 @@ export default function AccountDetailPage() {
   // Manual cards need the summary's ledger calculation, not the detail default.
   const cardBalance = summary?.current_balance ?? (account?.connection_id ? account.current_balance : null)
 
+  // Card running balance is anchored on what is owed today and walked back
+  // through every row since the oldest one shown, so payments reduce it.
+  const oldestShown = useMemo(() => {
+    let oldest: string | null = null
+    for (const tx of txData?.items ?? []) {
+      if (tx.source === 'opening_balance') continue
+      if (oldest == null || tx.date < oldest) oldest = tx.date
+    }
+    return oldest
+  }, [txData])
+  const { data: anchorLedger } = useQuery({
+    queryKey: ['transactions', { account_id: id, anchor_since: oldestShown }],
+    enabled: !!id && isCreditCard && !!oldestShown,
+    queryFn: async () => {
+      const items: Transaction[] = []
+      for (let page = 1; page <= 10; page++) {
+        const r = await transactions.list({ account_id: id, sort_by: 'transaction_date', sort_dir: 'desc', limit: 500, page })
+        items.push(...r.items)
+        const last = r.items[r.items.length - 1]
+        if (!last || items.length >= r.total || last.date < (oldestShown ?? '')) return { items, complete: true }
+      }
+      return { items, complete: false }
+    },
+  })
+  const anchored = useMemo(() => {
+    if (!isCreditCard || !anchorLedger || cardBalance == null || !account) return null
+    const ledger = newestFirst(anchorLedger.items)
+    const balances = anchoredCardBalances(-Number(cardBalance), account.currency, ledger, anchorLedger.complete,
+      account.connection_id ? 'provider' : 'ledger')
+    return { ledger, balances }
+  }, [isCreditCard, anchorLedger, cardBalance, account])
+
+  // Business vs. third-party shares vs. truly personal, for the rows shown.
+  const { data: groupsList } = useQuery({
+    queryKey: ['groups', 'with-archived'],
+    queryFn: () => groupsApi.list(true),
+  })
+  const breakdownPrimary = isForeignCurrency && showPrimary
+  const breakdownCurrency = breakdownPrimary ? userCurrency : (account?.currency ?? userCurrency)
+  const breakdown = useMemo(() => {
+    if (!txData?.items || !account) return null
+    const selfIds = new Set((groupsList ?? []).flatMap((g) => g.members.filter((m) => m.is_self).map((m) => m.id)))
+    return spendBreakdown(txData.items, account.currency, selfIds, breakdownPrimary)
+  }, [txData, account, groupsList, breakdownPrimary])
+
   // A bill can include older purchases outside its nominal date window. Never
   // infer a complete ledger from the visible list (even if it fits on one page).
   const partialCycle = isCreditCard && (summary?.has_untracked_cycle_rows === true ||
@@ -693,25 +739,10 @@ export default function AccountDetailPage() {
     if (!txData?.items) return []
 
     if (isCreditCard) {
-      // Cycle running total: debits add, refund credits subtract (net
-      // matches the bank's bill total). Excludes opening_balance and any
-      // transfer-paired tx (bill payments — those zero out separately).
-      // Computed oldest → newest, then reversed (not re-sorted) so
-      // same-day rows read monotonically top-down.
-      const ascending = [...txData.items].sort(
-        (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
-      )
-      if (partialCycle) return ascending.reverse().map(tx => ({ ...tx, runningBalance: null }))
-      let running = 0
-      const withBalance = ascending.map((tx) => {
-        if (tx.source !== 'opening_balance' && !tx.transfer_pair_id) {
-          const amt = usePrimary && tx.amount_primary != null ? Number(tx.amount_primary) : Number(tx.amount)
-          if (tx.type === 'debit') running += amt
-          else if (tx.type === 'credit') running -= amt
-        }
-        return { ...tx, runningBalance: running }
-      })
-      return withBalance.reverse()
+      // Amount owed after each row, anchored on the real card balance;
+      // card payments and refunds reduce it. Unknown until the anchor loads.
+      if (anchored) return withAnchoredBalances(txData.items, anchored.ledger, anchored.balances)
+      return newestFirst(txData.items).map(tx => ({ ...tx, runningBalance: null }))
     }
 
     if (summary === undefined) return []
@@ -732,7 +763,8 @@ export default function AccountDetailPage() {
       running -= tx.type === 'credit' ? amt : -amt
       return { ...tx, runningBalance: balanceAtPoint }
     })
-  }, [txData, summary, isCreditCard, balanceHistory, usePrimary, partialCycle])
+  }, [txData, summary, isCreditCard, balanceHistory, usePrimary, anchored])
+  const showRunningCol = txWithRunningBalance.some(tx => tx.runningBalance != null)
 
   const resolvedDefaultRange = account?.type === 'credit_card'
     ? defaultCycleForCreditCard(account.statement_close_day, account.payment_due_day, new Date())
@@ -1352,6 +1384,48 @@ export default function AccountDetailPage() {
         )
       })()}
 
+      {/* Business vs. personal composition of the rows shown */}
+      {breakdown && breakdown.count > 0 && (
+        <div className="bg-card rounded-xl border border-border shadow-sm mb-6">
+          <div className="px-5 pt-5 pb-3 flex items-baseline justify-between gap-3">
+            <p className="text-base font-bold text-foreground">{t('accounts.spendBreakdownTitle')}</p>
+            <p className="text-sm font-semibold tabular-nums">{mask(formatCurrency(breakdown.total, breakdownCurrency, locale))}</p>
+          </div>
+          <div className="px-5 pb-4">
+            {breakdown.total > 0 && (
+              <div className="flex h-2 w-full overflow-hidden rounded-full bg-muted mb-4">
+                <div className="bg-violet-500" style={{ width: `${Math.max(0, breakdown.business / breakdown.total * 100)}%` }} />
+                <div className="bg-sky-500" style={{ width: `${Math.max(0, breakdown.others / breakdown.total * 100)}%` }} />
+                <div className="bg-emerald-500" style={{ width: `${Math.max(0, breakdown.personal / breakdown.total * 100)}%` }} />
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {([
+                ['business', breakdown.business, 'bg-violet-500', t('accounts.spendBusiness')],
+                ['others', breakdown.others, 'bg-sky-500', t('accounts.spendOthers')],
+                ['personal', breakdown.personal, 'bg-emerald-500', t('accounts.spendPersonal')],
+              ] as const).map(([key, value, color, label]) => (
+                <div key={key} className="rounded-lg border border-border px-3 py-2">
+                  <p className="text-xs text-muted-foreground flex items-center gap-1.5">
+                    <span className={`inline-block h-2 w-2 rounded-full ${color}`} />{label}
+                  </p>
+                  <p className="text-base font-semibold tabular-nums">{mask(formatCurrency(value, breakdownCurrency, locale))}</p>
+                  {breakdown.total > 0 && (
+                    <p className="text-[11px] text-muted-foreground tabular-nums">{Math.round(value / breakdown.total * 100)}%</p>
+                  )}
+                </div>
+              ))}
+            </div>
+            <p className="mt-3 text-xs text-muted-foreground">
+              {t('accounts.spendBreakdownNote')}
+              {breakdown.uncategorized !== 0 && <> {t('accounts.spendUncategorized', { amount: mask(formatCurrency(breakdown.uncategorized, breakdownCurrency, locale)) })}</>}
+              {breakdown.pendingCount > 0 && <> {t('accounts.spendPending', { count: breakdown.pendingCount })}</>}
+              {breakdown.skippedCurrency > 0 && <> {t('accounts.spendSkipped', { count: breakdown.skippedCurrency })}</>}
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Transaction table */}
       <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
         <div className="px-5 py-4 border-b border-border">
@@ -1373,7 +1447,7 @@ export default function AccountDetailPage() {
                     <th className="px-3 sm:px-4 py-3 text-left font-medium">{t('transactions.description')}</th>
                     <th className="px-4 py-3 text-left font-medium hidden md:table-cell">{t('transactions.category')}</th>
                     <th className="px-3 sm:px-4 py-3 text-right font-medium">{t('transactions.amount')}</th>
-                    {!partialCycle && <th className="px-4 py-3 text-right font-medium hidden sm:table-cell">{t('accounts.runningBalance')}</th>}
+                    {showRunningCol && <th className="px-4 py-3 text-right font-medium hidden sm:table-cell">{isCreditCard ? t('accounts.owedBalance') : t('accounts.runningBalance')}</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -1469,8 +1543,8 @@ export default function AccountDetailPage() {
                             </span>
                           )}
                         </td>
-                        {tx.runningBalance != null && <td className={`px-4 py-3 text-right tabular-nums text-sm hidden sm:table-cell ${(account.type === 'credit_card' ? tx.runningBalance > 0 : tx.runningBalance < 0) ? 'text-rose-500' : 'text-muted-foreground'}`}>
-                          {mask(formatCurrency(tx.runningBalance, displayCurrency, locale))}
+                        {showRunningCol && <td className={`px-4 py-3 text-right tabular-nums text-sm hidden sm:table-cell ${tx.runningBalance != null && (account.type === 'credit_card' ? tx.runningBalance > 0 : tx.runningBalance < 0) ? 'text-rose-500' : 'text-muted-foreground'}`}>
+                          {tx.runningBalance == null ? '—' : mask(formatCurrency(tx.runningBalance, isCreditCard ? account.currency : displayCurrency, locale))}
                         </td>}
                       </tr>
                     )

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { formatAccountMask, getAccountLabel, getAccountName } from '@/lib/account-utils'
 import { getConnectionName } from '@/lib/connection-utils'
+import { primaryTotal, sectionAccounts } from '@/lib/account-insights'
 import { Link, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useDisplayLocale, useDateLocale } from '@/hooks/use-display-locale'
@@ -220,8 +221,64 @@ export default function AccountsPage() {
   })
 
   const isLoading = accountsLoading || connectionsLoading
-  const manualAccounts = accountsList?.filter((a) => a.connection_id === null) ?? []
   const bankAccounts = accountsList?.filter((a) => a.connection_id !== null) ?? []
+
+  const connectionNames = new Map((connectionsList ?? []).map((c) => [c.id, getConnectionName(c)]))
+  const accountSections = sectionAccounts(accountsList ?? [], connectionNames)
+
+  const renderAccountRow = (acc: Account) => {
+    const cfg = getAccountTypeConfig(acc.type)
+    const bal = Number(acc.current_balance)
+    const isCC = acc.type === 'credit_card'
+    const dueIn = isCC ? daysUntil(acc.next_due_date) : null
+    const dueText =
+      dueIn == null ? null
+        : dueIn < 0 ? t('accounts.overdue')
+        : dueIn === 0 ? t('accounts.dueToday')
+        : t('accounts.dueIn', { count: dueIn })
+    const dueClass = dueIn != null && dueIn <= 3 ? 'text-amber-600' : 'text-muted-foreground'
+    const accountMask = formatAccountMask(acc)
+    const isManual = acc.connection_id === null
+    return (
+      <div key={acc.id} className="group flex items-center px-5 py-3 hover:bg-muted/50 transition-colors">
+        <Link to={`/accounts/${acc.id}`} className="flex items-center gap-3 flex-1 min-w-0">
+          <AccountIcon account={acc} />
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium text-foreground truncate">{getAccountName(acc)}</p>
+            <p className="text-xs text-muted-foreground">
+              {t(cfg.label)}
+              {accountMask && <> · <span className="tabular-nums">{accountMask}</span></>}
+              {isManual && <> · {t('accounts.manualAccounts')}</>}
+              {dueText && <> · <span className={dueClass}>{dueText}</span></>}
+            </p>
+          </div>
+        </Link>
+        <div className="shrink-0 text-right">
+          <p className={`text-xs sm:text-sm font-semibold tabular-nums ${(isCC ? bal > 0 : bal < 0) ? 'text-rose-500' : 'text-foreground'}`}>
+            {mask(formatCurrency(bal, acc.currency, locale))}
+          </p>
+          {isCC && acc.available_credit != null ? (
+            <p className="text-[10px] text-muted-foreground tabular-nums">
+              {t('accounts.availableCredit')}: {mask(formatCurrency(Number(acc.available_credit), acc.currency, locale))}
+            </p>
+          ) : acc.balance_primary != null && acc.currency !== userCurrency && (
+            <p className="text-[10px] text-muted-foreground tabular-nums">
+              {mask(formatCurrency(acc.balance_primary, userCurrency, locale))}
+            </p>
+          )}
+        </div>
+        {canWrite && (
+          <AccountRowActions
+            accountName={getAccountName(acc)}
+            onEdit={() => { setEditingAccount(acc); setDialogOpen(true) }}
+            onClose={() => setClosingAccountId(acc.id)}
+            onDelete={isManual ? () => setDeletingId(acc.id) : undefined}
+            deletePending={deleteMutation.isPending}
+          />
+        )}
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-6">
@@ -244,83 +301,59 @@ export default function AccountsPage() {
         </div>
       ) : (
         <div className="space-y-6">
-          {/* Manual Accounts */}
-          <div className="bg-card rounded-xl border border-border shadow-sm">
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-border">
-              <h2 className="text-sm font-medium text-muted-foreground">{t('accounts.manualAccounts')}</h2>
+          {/* Current accounts on top, credit cards below; each grouped by bank. */}
+          {accountSections.every((sec) => sec.accounts.length === 0) && (
+            <div className="bg-card rounded-xl border border-dashed border-border p-8 text-center">
+              <p className="text-sm text-muted-foreground">{t('accounts.noManualAccounts')}</p>
             </div>
-            {manualAccounts.length > 0 ? (
-              <div className="divide-y divide-muted">
-                {manualAccounts.map((acc) => {
-                  const cfg = getAccountTypeConfig(acc.type)
-                  const bal = Number(acc.current_balance)
-                  const isCC = acc.type === 'credit_card'
-                  const dueIn = isCC ? daysUntil(acc.next_due_date) : null
-                  const dueText =
-                    dueIn == null ? null
-                      : dueIn < 0 ? t('accounts.overdue')
-                      : dueIn === 0 ? t('accounts.dueToday')
-                      : t('accounts.dueIn', { count: dueIn })
-                  const dueClass = dueIn != null && dueIn <= 3 ? 'text-amber-600' : 'text-muted-foreground'
-                  const accountMask = formatAccountMask(acc)
+          )}
+          {accountSections.filter((sec) => sec.accounts.length > 0).map((sec) => {
+            const total = primaryTotal(sec.accounts, userCurrency)
+            return (
+              <div key={sec.key} className="bg-card rounded-xl border border-border shadow-sm">
+                <div className="flex items-center justify-between px-5 py-3.5 border-b border-border">
+                  <h2 className="text-sm font-semibold text-foreground">
+                    {t(sec.key === 'cash' ? 'accounts.sectionCash' : 'accounts.sectionCredit')}
+                  </h2>
+                  {total != null && (
+                    <p className={`text-sm font-semibold tabular-nums ${total < 0 ? 'text-rose-500' : 'text-foreground'}`}>
+                      {mask(formatCurrency(total, userCurrency, locale))}
+                    </p>
+                  )}
+                </div>
+                {sec.groups.map((group) => {
+                  const groupTotal = primaryTotal(group.accounts, userCurrency)
                   return (
-                    <div key={acc.id} className="group flex items-center px-5 py-3 hover:bg-muted/50 transition-colors">
-                      <Link to={`/accounts/${acc.id}`} className="flex items-center gap-3 flex-1 min-w-0">
-                        <AccountIcon account={acc} />
-                        <div className="min-w-0 flex-1">
-                          <p className="text-sm font-medium text-foreground truncate">{getAccountName(acc)}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {t(cfg.label)}
-                            {accountMask && <> · <span className="tabular-nums">{accountMask}</span></>}
-                            {dueText && <> · <span className={dueClass}>{dueText}</span></>}
-                          </p>
-                        </div>
-                      </Link>
-                      <div className="shrink-0 text-right">
-                        <p className={`text-xs sm:text-sm font-semibold tabular-nums ${(acc.type === 'credit_card' ? bal > 0 : bal < 0) ? 'text-rose-500' : 'text-foreground'}`}>
-                          {mask(formatCurrency(bal, acc.currency, locale))}
-                        </p>
-                        {isCC && acc.available_credit != null ? (
-                          <p className="text-[10px] text-muted-foreground tabular-nums">
-                            {t('accounts.availableCredit')}: {mask(formatCurrency(Number(acc.available_credit), acc.currency, locale))}
-                          </p>
-                        ) : acc.balance_primary != null && acc.currency !== userCurrency && (
-                          <p className="text-[10px] text-muted-foreground tabular-nums">
-                            {mask(formatCurrency(acc.balance_primary, userCurrency, locale))}
-                          </p>
+                    <div key={group.bank} className="border-b border-border last:border-0">
+                      <div className="flex items-center justify-between px-5 pt-3 pb-1">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{group.bank}</p>
+                        {groupTotal != null && group.accounts.length > 1 && (
+                          <p className="text-[11px] tabular-nums text-muted-foreground">{mask(formatCurrency(groupTotal, userCurrency, locale))}</p>
                         )}
                       </div>
-                      {canWrite && (
-                        <AccountRowActions
-                          accountName={getAccountName(acc)}
-                          onEdit={() => { setEditingAccount(acc); setDialogOpen(true) }}
-                          onClose={() => setClosingAccountId(acc.id)}
-                          onDelete={() => setDeletingId(acc.id)}
-                          deletePending={deleteMutation.isPending}
-                        />
-                      )}
+                      <div className="divide-y divide-muted">
+                        {group.accounts.map((acc) => renderAccountRow(acc))}
+                      </div>
                     </div>
                   )
                 })}
               </div>
-            ) : (
-              <div className="px-5 py-8 text-center">
-                <p className="text-sm text-muted-foreground">{t('accounts.noManualAccounts')}</p>
-              </div>
-            )}
-          </div>
+            )
+          })}
 
-          {/* Bank Connections */}
+          {/* Bank connections: sync, settings and disconnect controls. */}
           {connectionsList && connectionsList.length > 0 ? (
-            <div className="space-y-3">
+            <div className="bg-card rounded-xl border border-border shadow-sm">
+              <div className="flex items-center justify-between px-5 py-3.5 border-b border-border">
+                <h2 className="text-sm font-medium text-muted-foreground">{t('accounts.connectionsTitle')}</h2>
+              </div>
+              <div className="divide-y divide-muted">
               {connectionsList.map((conn) => {
-                const connAccounts = bankAccounts.filter((a) => a.connection_id === conn.id)
+                const connCount = bankAccounts.filter((a) => a.connection_id === conn.id).length
                 const needsReconnect = conn.status !== 'active'
                 const syncPending = syncMutation.isPending && syncMutation.variables === conn.id
                 return (
-                  <div key={conn.id} className="bg-card rounded-xl border border-border shadow-sm">
-                    {/* Connection header */}
-                    <div className="flex items-center justify-between px-5 py-3.5 border-b border-border">
+                    <div key={conn.id} className="flex items-center justify-between px-5 py-3">
                       <div className="flex items-center gap-3">
                         <ConnectionLogo logoUrl={conn.logo_url} />
                         <div>
@@ -337,11 +370,10 @@ export default function AccountsPage() {
                               {conn.status}
                             </Badge>
                           </div>
-                          {conn.last_sync_at && (
-                            <p className="text-[11px] text-muted-foreground mt-0.5">
-                              {t('accounts.lastSync')}: {new Date(conn.last_sync_at).toLocaleString(dateLocale)}
-                            </p>
-                          )}
+                          <p className="text-[11px] text-muted-foreground mt-0.5">
+                            {t('accounts.connectionAccounts', { count: connCount })}
+                            {conn.last_sync_at && <> · {t('accounts.lastSync')}: {new Date(conn.last_sync_at).toLocaleString(dateLocale)}</>}
+                          </p>
                         </div>
                       </div>
                       {canWrite && (
@@ -391,68 +423,9 @@ export default function AccountsPage() {
                         </div>
                       )}
                     </div>
-                    {/* Accounts list */}
-                    {connAccounts.length > 0 ? (
-                      <div className="divide-y divide-muted">
-                        {connAccounts.map((acc) => {
-                          const cfg = getAccountTypeConfig(acc.type)
-                          const bal = Number(acc.current_balance)
-                          const isCC = acc.type === 'credit_card'
-                          const dueIn = isCC ? daysUntil(acc.next_due_date) : null
-                          const dueText =
-                            dueIn == null ? null
-                              : dueIn < 0 ? t('accounts.overdue')
-                              : dueIn === 0 ? t('accounts.dueToday')
-                              : t('accounts.dueIn', { count: dueIn })
-                          const dueClass = dueIn != null && dueIn <= 3 ? 'text-amber-600' : 'text-muted-foreground'
-                          const accountMask = formatAccountMask(acc)
-                          return (
-                            <div key={acc.id} className="group flex items-center px-5 py-3 hover:bg-muted/50 transition-colors">
-                              <Link to={`/accounts/${acc.id}`} className="flex items-center gap-3 flex-1 min-w-0">
-                                <AccountIcon account={acc} />
-                                <div className="min-w-0 flex-1">
-                                  <p className="text-sm font-medium text-foreground truncate">{getAccountName(acc)}</p>
-                                  <p className="text-xs text-muted-foreground">
-                                    {t(cfg.label)}
-                                    {accountMask && <> · <span className="tabular-nums">{accountMask}</span></>}
-                                    {dueText && <> · <span className={dueClass}>{dueText}</span></>}
-                                  </p>
-                                </div>
-                              </Link>
-                              <div className="shrink-0 text-right">
-                                <p className={`text-xs sm:text-sm font-semibold tabular-nums ${(acc.type === 'credit_card' ? bal > 0 : bal < 0) ? 'text-rose-500' : 'text-foreground'}`}>
-                                  {mask(formatCurrency(bal, acc.currency, locale))}
-                                </p>
-                                {isCC && acc.available_credit != null ? (
-                                  <p className="text-[10px] text-muted-foreground tabular-nums">
-                                    {t('accounts.availableCredit')}: {mask(formatCurrency(Number(acc.available_credit), acc.currency, locale))}
-                                  </p>
-                                ) : acc.balance_primary != null && acc.currency !== userCurrency && (
-                                  <p className="text-[10px] text-muted-foreground tabular-nums">
-                                    {mask(formatCurrency(acc.balance_primary, userCurrency, locale))}
-                                  </p>
-                                )}
-                              </div>
-                              {canWrite && (
-                                <AccountRowActions
-                                  accountName={getAccountName(acc)}
-                                  onEdit={() => { setEditingAccount(acc); setDialogOpen(true) }}
-                                  onClose={() => setClosingAccountId(acc.id)}
-                                  deletePending={deleteMutation.isPending}
-                                />
-                              )}
-                            </div>
-                          )
-                        })}
-                      </div>
-                    ) : (
-                      <div className="px-5 py-4">
-                        <p className="text-sm text-muted-foreground">{t('accounts.noAccountsFound')}</p>
-                      </div>
-                    )}
-                  </div>
                 )
               })}
+              </div>
             </div>
           ) : (
             <div className="bg-card rounded-xl border border-dashed border-border p-8 text-center">
