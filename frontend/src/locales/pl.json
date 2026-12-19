@@ -756,6 +756,11 @@
     "updated": "Zaktualizowano budżet",
     "deleted": "Usunięto budżet",
     "repeatEveryMonth": "Powtarzaj co miesiąc",
+    "total": "Total budget",
+    "spentInBudget": "Spent in budgeted categories",
+    "remaining": "Remaining",
+    "overBy": "Over budget by",
+    "spentOutside": "Spent outside the budget",
     "recurringLabel": "Cykliczny"
   },
   "goals": {

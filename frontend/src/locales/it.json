@@ -720,6 +720,11 @@
     "updated": "Budget aggiornato",
     "deleted": "Budget eliminato",
     "repeatEveryMonth": "Ripeti ogni mese",
+    "total": "Total budget",
+    "spentInBudget": "Spent in budgeted categories",
+    "remaining": "Remaining",
+    "overBy": "Over budget by",
+    "spentOutside": "Spent outside the budget",
     "recurringLabel": "Ricorrente"
   },
   "goals": {

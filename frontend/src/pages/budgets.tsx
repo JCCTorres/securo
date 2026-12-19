@@ -74,6 +74,25 @@ export default function BudgetsPage() {
     queryFn: () => budgetsApi.list(monthParam),
   })
 
+  const { data: comparison } = useQuery({
+    queryKey: ['budgets', 'comparison', selectedMonth],
+    queryFn: () => budgetsApi.comparison(monthParam),
+  })
+
+  const totals = React.useMemo(() => {
+    if (!budgetsList?.length) return null
+    const budgeted = budgetsList.reduce((acc, b) => acc + Number(b.amount), 0)
+    const budgetedIds = new Set(budgetsList.map((b) => b.category_id))
+    let spentInBudget = 0
+    let spentOutside = 0
+    for (const row of comparison ?? []) {
+      const v = Number(row.actual_amount) || 0
+      if (budgetedIds.has(row.category_id)) spentInBudget += v
+      else spentOutside += v
+    }
+    return { budgeted, spentInBudget, spentOutside, hasActuals: comparison !== undefined }
+  }, [budgetsList, comparison])
+
   const { data: categoriesList } = useQuery({
     queryKey: ['categories'],
     queryFn: categoriesApi.list,
@@ -238,6 +257,39 @@ export default function BudgetsPage() {
                 </tr>
               ))}
             </tbody>
+            {totals && (
+              <tfoot>
+                <tr className="border-t-2 border-border bg-muted/40">
+                  <td className="py-3 pl-4 sm:pl-5 text-sm font-bold text-foreground">{t('budgets.total')}</td>
+                  <td className="py-3 text-sm font-bold tabular-nums text-foreground">{mask(formatCurrency(totals.budgeted, userCurrency, locale))}</td>
+                  {canWrite && <td />}
+                </tr>
+                {totals.hasActuals && (
+                  <tr>
+                    <td colSpan={canWrite ? 3 : 2} className="px-4 sm:px-5 pb-4 pt-1">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                        <div className="rounded-lg border border-border px-3 py-2">
+                          <p className="text-muted-foreground">{t('budgets.spentInBudget')}</p>
+                          <p className="text-sm font-semibold tabular-nums">{mask(formatCurrency(totals.spentInBudget, userCurrency, locale))}
+                            {totals.budgeted > 0 && <span className="ml-1 text-xs font-normal text-muted-foreground">({Math.round(totals.spentInBudget / totals.budgeted * 100)}%)</span>}
+                          </p>
+                        </div>
+                        <div className="rounded-lg border border-border px-3 py-2">
+                          <p className="text-muted-foreground">{totals.budgeted - totals.spentInBudget >= 0 ? t('budgets.remaining') : t('budgets.overBy')}</p>
+                          <p className={`text-sm font-semibold tabular-nums ${totals.budgeted - totals.spentInBudget < 0 ? 'text-rose-500' : 'text-emerald-600'}`}>
+                            {mask(formatCurrency(Math.abs(totals.budgeted - totals.spentInBudget), userCurrency, locale))}
+                          </p>
+                        </div>
+                        <div className="rounded-lg border border-border px-3 py-2">
+                          <p className="text-muted-foreground">{t('budgets.spentOutside')}</p>
+                          <p className="text-sm font-semibold tabular-nums">{mask(formatCurrency(totals.spentOutside, userCurrency, locale))}</p>
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                )}
+              </tfoot>
+            )}
           </table>
         ) : (
           <p className="text-sm text-muted-foreground text-center py-10">{t('budgets.empty')}</p>
