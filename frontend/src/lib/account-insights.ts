@@ -84,6 +84,7 @@ export function spendBreakdown(
   accountCurrency: string,
   selfMemberIds: Set<string>,
   usePrimary = false,
+  netRefunds = true,
 ): SpendBreakdown {
   const r: SpendBreakdown = { total: 0, business: 0, others: 0, personal: 0, uncategorized: 0, pendingCount: 0, skippedCurrency: 0, count: 0 }
   for (const tx of items) {
@@ -94,6 +95,8 @@ export function spendBreakdown(
     if (tx.is_ignored || cat?.treat_as_transfer) continue
     // Legacy ignored Business categories still count as Business spend.
     if (cat?.is_ignored && !business) continue
+    // On cash accounts credits are income, not refunds of this spending.
+    if (tx.type === 'credit' && !netRefunds) continue
     const raw = Math.abs(Number(tx.amount))
     const value = usePrimary
       ? (tx.amount_primary != null ? Math.abs(Number(tx.amount_primary)) : null)

@@ -667,7 +667,7 @@ export default function AccountDetailPage() {
   const breakdown = useMemo(() => {
     if (!txData?.items || !account) return null
     const selfIds = new Set((groupsList ?? []).flatMap((g) => g.members.filter((m) => m.is_self).map((m) => m.id)))
-    return spendBreakdown(txData.items, account.currency, selfIds, breakdownPrimary)
+    return spendBreakdown(txData.items, account.currency, selfIds, breakdownPrimary, account.type === 'credit_card')
   }, [txData, account, groupsList, breakdownPrimary])
 
   // A bill can include older purchases outside its nominal date window. Never

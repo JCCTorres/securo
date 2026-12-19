@@ -76,6 +76,11 @@ describe('spendBreakdown', () => {
     expect(r.business + r.others + r.personal).toBeCloseTo(r.total)
   })
 
+  it('ignores income credits on cash accounts', () => {
+    const items = [tx({ amount: 50, category: cat() }), tx({ amount: 5000, type: 'credit', category: cat() })]
+    expect(spendBreakdown(items, 'USD', new Set(), false, false)).toMatchObject({ total: 50, personal: 50 })
+  })
+
   it('uses primary-currency amounts when requested', () => {
     const r = spendBreakdown([tx({ amount: 10, amount_primary: 9, category: cat({ is_business: true }) })], 'USD', new Set(), true)
     expect(r.business).toBe(9)
